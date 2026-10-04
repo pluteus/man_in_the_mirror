@@ -652,6 +652,17 @@
         <button id="btnSendVideoScreen">🖥️ スクリーン画像:OFF</button>
         <button id="btnSendScreenBgm">🎵 スクリーンBGM:OFF</button>
         <button id="btnLocation">📍 位置情報:OFF</button>
+        <button id="btnReactToVideoChange" class="on">🗣️ 映像の変化に反応:ON</button>
+      </div>
+      <div class="slider-row" style="margin-top:4px;">
+        <label>変化検知の感度</label>
+        <input type="range" id="videoChangeThreshold" min="5" max="80" step="1" value="20">
+        <span id="videoChangeThresholdV">20</span>
+      </div>
+      <div style="font-size:9.5px; color:var(--text-dim); padding:4px 2px 0;">
+        ※「映像の変化に反応」がONの場合、インカメラ/アウトカメラ/スクリーン画像のいずれかが送信中に、
+        映っているものが大きく変わったタイミングで、Geminiがこちらから話しかけなくても自発的に一言コメントします。
+        「変化検知の感度」は数値が小さいほど、わずかな変化にも敏感に反応するようになります。
       </div>
     </div>
 
@@ -4305,6 +4316,88 @@ function anyVideoSendEnabled(){
   return sendVideoOutEnabled || sendVideoInEnabled || sendVideoScreenEnabled;
 }
 
+/* ---------------- 🗣️ 映像の変化を検知して能動的に発話させる ----------------
+   毎秒送信しているフレームを小さくグレースケール化して直前のフレームと比較し、
+   差分(変化量)が閾値を超えたら「映像に大きな変化があった」とみなして、
+   ユーザーの音声/文字入力を待たずにGeminiへ一言コメントを促すテキストを送る。
+   直前に送った映像フレームが既にGemini側のコンテキストに入っている前提のため、
+   画像そのものは付けずテキストのみの軽いトリガーにしている。
+   連投を避けるため、発話を促してから一定時間(クールダウン)は再トリガーしない。 */
+let reactToVideoChangesEnabled = true;
+const VIDEO_CHANGE_DIFF_W = 24, VIDEO_CHANGE_DIFF_H = 18; // 変化検知用の縮小解像度(小さいほど軽量・粗い)
+const videoChangeDiffCanvas = document.createElement('canvas');
+videoChangeDiffCanvas.width = VIDEO_CHANGE_DIFF_W;
+videoChangeDiffCanvas.height = VIDEO_CHANGE_DIFF_H;
+const videoChangeDiffCtx = videoChangeDiffCanvas.getContext('2d', { willReadFrequently: true });
+let prevVideoChangeGray = null; // 直前フレームの縮小グレースケール値(Uint8ClampedArray)
+let lastProactiveVideoCommentAt = 0;
+let videoChangeDiffThreshold = 20;           // 0〜255。これを超える平均輝度差を「大きな変化」とみなす(送信内容タブのスライダーで調整可能)
+const VIDEO_CHANGE_COOLDOWN_MS = 20000;      // 一度コメントしたら、次に反応するまで最低これだけ間隔を空ける
+
+function resetVideoChangeDetection(){
+  prevVideoChangeGray = null;
+}
+
+// 直前に送信したフレーム(videoSendCanvas)から変化量を計算し、大きく変化していれば
+// 「音声/文字入力なしでもGeminiにコメントさせる」トリガーを送る
+function checkVideoChangeAndMaybeComment(){
+  if(!reactToVideoChangesEnabled) return;
+  if(!geminiWs || geminiWs.readyState !== WebSocket.OPEN) return;
+
+  videoChangeDiffCtx.drawImage(videoSendCanvas, 0, 0, VIDEO_CHANGE_DIFF_W, VIDEO_CHANGE_DIFF_H);
+  const img = videoChangeDiffCtx.getImageData(0, 0, VIDEO_CHANGE_DIFF_W, VIDEO_CHANGE_DIFF_H).data;
+  const gray = new Uint8ClampedArray(VIDEO_CHANGE_DIFF_W * VIDEO_CHANGE_DIFF_H);
+  for(let i = 0, p = 0; i < gray.length; i++, p += 4){
+    gray[i] = (img[p] * 0.299 + img[p + 1] * 0.587 + img[p + 2] * 0.114) | 0;
+  }
+
+  if(prevVideoChangeGray){
+    let sumDiff = 0;
+    for(let i = 0; i < gray.length; i++) sumDiff += Math.abs(gray[i] - prevVideoChangeGray[i]);
+    const meanDiff = sumDiff / gray.length;
+
+    const now = performance.now();
+    const aiCurrentlySpeaking = geminiScheduledSources.length > 0; // 発話中に割り込まないためのガード
+    if(meanDiff > videoChangeDiffThreshold && !aiCurrentlySpeaking && (now - lastProactiveVideoCommentAt) > VIDEO_CHANGE_COOLDOWN_MS){
+      lastProactiveVideoCommentAt = now;
+      geminiWs.send(JSON.stringify({
+        clientContent: {
+          turns: [{ role: 'user', parts: [{ text: '(システム指示)今カメラ/画面に映っているものに大きな変化がありました。今見えているものについて、自然に一言コメントしてください。' }] }],
+          turnComplete: true
+        }
+      }));
+      log(`映像の変化を検知したため、Geminiに能動的なコメントを促しました(差分:${meanDiff.toFixed(1)})`);
+    }
+  }
+  prevVideoChangeGray = gray;
+}
+
+document.getElementById('btnReactToVideoChange').addEventListener('click', () => {
+  reactToVideoChangesEnabled = !reactToVideoChangesEnabled;
+  const btn = document.getElementById('btnReactToVideoChange');
+  btn.classList.toggle('on', reactToVideoChangesEnabled);
+  btn.textContent = `🗣️ 映像の変化に反応:${reactToVideoChangesEnabled ? 'ON' : 'OFF'}`;
+  if(!reactToVideoChangesEnabled) resetVideoChangeDetection();
+});
+
+// 「変化検知の感度」スライダー(=videoChangeDiffThreshold、小さいほど敏感)。値は端末に保存し次回起動時も復元する。
+const VIDEO_CHANGE_THRESHOLD_STORAGE_KEY = 'vrmFaceTrackingViewer.videoChangeDiffThreshold';
+const videoChangeThresholdEl = document.getElementById('videoChangeThreshold');
+const videoChangeThresholdVEl = document.getElementById('videoChangeThresholdV');
+try{
+  const savedThreshold = localStorage.getItem(VIDEO_CHANGE_THRESHOLD_STORAGE_KEY);
+  if(savedThreshold !== null){
+    videoChangeDiffThreshold = parseFloat(savedThreshold);
+    videoChangeThresholdEl.value = videoChangeDiffThreshold;
+  }
+}catch(e){ /* 読めない環境は既定値のまま */ }
+videoChangeThresholdVEl.textContent = videoChangeThresholdEl.value;
+videoChangeThresholdEl.addEventListener('input', () => {
+  videoChangeDiffThreshold = parseFloat(videoChangeThresholdEl.value);
+  videoChangeThresholdVEl.textContent = videoChangeThresholdEl.value;
+  try{ localStorage.setItem(VIDEO_CHANGE_THRESHOLD_STORAGE_KEY, String(videoChangeDiffThreshold)); }catch(e){ /* 保存できない環境は無視 */ }
+});
+
 function captureAndSendVideoFrame(){
   if(!geminiWs || geminiWs.readyState !== WebSocket.OPEN) return;
   let sourceEl = null, srcW = 0, srcH = 0;
@@ -4315,7 +4408,7 @@ function captureAndSendVideoFrame(){
   }else if(sendVideoScreenEnabled && renderer.domElement.width > 0){
     sourceEl = renderer.domElement; srcW = renderer.domElement.width; srcH = renderer.domElement.height;
   }
-  if(!sourceEl) return;
+  if(!sourceEl){ resetVideoChangeDetection(); return; }
 
   const maxDim = 640; // 送信サイズを抑えて帯域・コストを節約
   const scale = Math.min(1, maxDim / Math.max(srcW, srcH));
@@ -4329,14 +4422,17 @@ function captureAndSendVideoFrame(){
   geminiWs.send(JSON.stringify({
     realtimeInput: { video: { data: base64, mimeType: 'image/jpeg' } }
   }));
+  checkVideoChangeAndMaybeComment(); // 送信した映像フレームを使って変化量を判定する
 }
 
 function startVideoSend(){
   if(videoSendInterval) return;
+  resetVideoChangeDetection();
   videoSendInterval = setInterval(captureAndSendVideoFrame, 1000); // Live APIの推奨上限: 最大1fps
 }
 function stopVideoSend(){
   if(videoSendInterval){ clearInterval(videoSendInterval); videoSendInterval = null; }
+  resetVideoChangeDetection();
 }
 
 // ブラウザから直接、入力されたAPIキーで短命なephemeralトークンを発行する。
