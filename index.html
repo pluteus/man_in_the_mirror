@@ -387,7 +387,7 @@
   <div class="motion-controls">
     <button id="btnBgm">▶</button>
     <button id="btnBgmRandom" class="on">🔀 ランダム:ON</button>
-    <button id="btnBgmRepeat">🔁 リピート:OFF</button>
+    <button id="btnBgmRepeat" class="on">🔁 全曲リピート</button>
     <button id="btnAddBgm">➕ 追加</button>
   </div>
   <div class="motion-progress-row">
@@ -479,6 +479,7 @@
 
     <div class="settings-tabs">
       <button class="settings-tab-btn active" data-tab="settingsTabGeneral">🔧 一般</button>
+      <button class="settings-tab-btn" data-tab="settingsTabQuality">🖼 画質</button>
       <button class="settings-tab-btn" data-tab="settingsTabInCam">🤳 インカメラ</button>
       <button class="settings-tab-btn" data-tab="settingsTabGyro">🧭 ジャイロ</button>
       <button class="settings-tab-btn" data-tab="settingsTabAccel">🎥 映像トラッキング</button>
@@ -492,15 +493,27 @@
       <div class="slider-row"><label>スムージング</label><input type="range" id="smooth" min="0.05" max="0.9" step="0.05" value="0.25"><span id="smoothV">0.25</span></div>
       <div class="slider-row"><label>ミラー反転</label><button id="flipToggle" class="toggle-btn">OFF</button></div>
       <div class="slider-row"><label>回転量</label><input type="range" id="modelRotY" min="-180" max="180" step="1" value="0"><span id="modelRotYV">0</span>°</div>
-      <div class="slider-row"><label>テクスチャ上限</label><input type="range" id="texBudget" min="50" max="500" step="10" value="200"><span id="texBudgetV">200</span>MB</div>
       <div class="slider-row"><label>口の開き最大値</label><input type="range" id="lipSyncMaxMouth" min="0.1" max="1.5" step="0.05" value="1"><span id="lipSyncMaxMouthV">1.00</span></div>
       <div class="slider-row"><label>音声分離リップシンク</label><button id="vowelLipSyncToggle" class="toggle-btn">OFF</button></div>
+    </div>
+
+    <div id="settingsTabQuality" class="settings-tab-panel">
+      <div class="slider-row"><label>テクスチャ上限</label><input type="range" id="texBudget" min="50" max="500" step="10" value="200"><span id="texBudgetV">200</span>MB</div>
       <div class="slider-row"><label>パフォーマンスモード</label><button id="perfModeToggle" class="toggle-btn">OFF</button></div>
       <div class="slider-row"><label>アンチエイリアス</label><button id="antialiasToggle" class="toggle-btn">ON</button></div>
+      <div class="slider-row"><label>✨綺麗モード</label><button id="beautyModeToggle" class="toggle-btn">OFF</button></div>
+      <div class="slider-row"><label>露出</label><input type="range" id="beautyExposure" min="0.4" max="1.8" step="0.05" value="1"><span id="beautyExposureV">1.00</span></div>
+      <div class="slider-row"><label>揺れ物の硬さ</label><input type="range" id="springStiffness" min="0.2" max="3" step="0.05" value="1"><span id="springStiffnessV">1.00</span></div>
+      <div class="slider-row"><label>揺れ物の重さ</label><input type="range" id="springGravity" min="0" max="2.5" step="0.05" value="1"><span id="springGravityV">1.00</span></div>
+      <div class="slider-row"><label>揺れ物の抵抗</label><input type="range" id="springDrag" min="0.2" max="3" step="0.05" value="1"><span id="springDragV">1.00</span></div>
+      <div class="slider-row"><label>体コライダー</label><button id="beautyBodyCollidersToggle" class="toggle-btn">ON</button></div>
       <div style="font-size:9.5px; color:var(--text-dim); padding:4px 2px 0;">
         ※低スペック端末や発熱・カクつきが気になる場合はパフォーマンスモードをONにしてください。解像度(画面倍率)を下げ、影の描画を止め、
         顔認識(インカメラ)の処理頻度を半分に間引くことで負荷を軽減します(見た目は少し粗くなります)。
         アンチエイリアスはWebGL初期化時にしか切り替えられない設定のため、変更は次回起動時から反映されます。
+        ✨綺麗モードはトーンマッピング(ACES)・環境反射・フィル/リムライト・影の高解像度化をまとめて有効にし、
+        髪やスカート等の揺れ物(SpringBone)の硬さ・重さ・抵抗を倍率で調整できます。体コライダーは胴・腰・両脚付け根に
+        当たり判定を付け、揺れ物が体にめり込むのを防ぎます(綺麗モードON時のみ有効)。
       </div>
     </div>
 
@@ -726,6 +739,7 @@ import * as THREE from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { VRMLoaderPlugin, VRMUtils, VRMSpringBoneCollider, VRMSpringBoneColliderShapeSphere } from '@pixiv/three-vrm';
 import { XRControllerModelFactory } from 'three/addons/webxr/XRControllerModelFactory.js';
+import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 import { XRHandModelFactory } from 'three/addons/webxr/XRHandModelFactory.js';
 import { VRMAnimationLoaderPlugin, createVRMAnimationClip } from '@pixiv/three-vrm-animation';
 import { FaceLandmarker, FilesetResolver } from "https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14";
@@ -826,6 +840,16 @@ dirLight.shadow.camera.top = 2;
 dirLight.shadow.camera.bottom = -2;
 dirLight.shadow.bias = -0.0025;
 scene.add(dirLight);
+
+// ✨綺麗モード用のフィルライト(正面寄りの補助光)とリムライト(背後からの輪郭光)。
+// 通常時は intensity=0 で従来の見た目に一切影響せず、綺麗モードON時に applyBeautyMode() が点灯させる。
+const fillLight = new THREE.DirectionalLight(0xdfe8ff, 0);
+fillLight.position.set(-1.5, 1.2, 1.2);
+scene.add(fillLight);
+const rimLight = new THREE.DirectionalLight(0xffffff, 0);
+rimLight.position.set(0, 1.8, -2);
+scene.add(rimLight);
+let beautyEnvTexture = null; // RoomEnvironmentから生成した環境反射テクスチャ(初回ON時に生成して使い回す)
 
 // キャラクターの足元に落ちる影だけを描画する地面(ShadowMaterialは影のかかる部分以外は完全に透明なので、
 // 背景の有無やどんな3D背景を選んでも自然に馴染む)
@@ -2691,6 +2715,7 @@ async function setActiveCharacter(idx){
 
   currentVRM = vrm;
   applyVrControllerCollidersToCurrentVRM(); // VRセッション中にキャラクターを切り替えた場合も、コントローラー当たり判定を引き継ぐ
+  applyBeautyToCurrentVRM(); // ✨綺麗モードの揺れ物倍率と体コライダーを切替先にも引き継ぐ
   if(!vrm.scene.parent) uprightGroup.add(vrm.scene); // 初回読込時はまだシーンに未追加のため(直立補正グループの下に追加)
   vrm.scene.updateMatrixWorld(true);
   const heightBox = new THREE.Box3().setFromObject(vrm.scene);
@@ -3005,15 +3030,22 @@ const bgmPlayer = document.getElementById('bgmPlayer');
 let bgmClips = []; // { name, url, author, sourceUrl }
 let lastBgmIndex = -1;
 let bgmRandom = true;
-let bgmRepeat = false;
+// BGMリピートは3モード循環(なし→一曲→全曲)。既定は全曲リピート
+// (従来のリピートOFF時と同じ「曲が終わるたび次へ送り続ける」動作)。
+const BGM_REPEAT_MODES = ['none', 'one', 'all'];
+const BGM_REPEAT_LABELS = { none: '🔁 リピートなし', one: '🔂 一曲リピート', all: '🔁 全曲リピート' };
+let bgmRepeatMode = 'all';
+let bgmPlayedIndices = new Set(); // リピートなし+ランダム時の一巡判定用(再生済みindex)
 let seekingBgm = false;
+function resetBgmPlayedCycle(){ bgmPlayedIndices = new Set(); }
 
 function playBgm(index){
   if(!bgmClips.length) return;
   const entry = bgmClips[index];
   ensureBgmAnalyser();
   bgmPlayer.src = entry.url;
-  bgmPlayer.loop = bgmRepeat;
+  bgmPlayer.loop = (bgmRepeatMode === 'one');
+  bgmPlayedIndices.add(index);
   bgmPlayer.currentTime = 0;
   bgmPlayer.play().catch(err => log(`BGM再生エラー(${entry.name}): ${err.message || err} [url: ${entry.url}]`, 'err'));
   lastBgmIndex = index;
@@ -3037,7 +3069,20 @@ function playNextBgmSequential(){
 }
 
 bgmPlayer.addEventListener('ended', () => {
-  if(bgmRepeat || !bgmClips.length) return;
+  if(bgmRepeatMode === 'one' || !bgmClips.length) return; // 一曲リピート時はloop再生のため通常endedは発火しない
+  if(bgmRepeatMode === 'none'){
+    if(bgmRandom){
+      // 未再生の曲だけから選び、一巡したら停止する
+      const unplayed = bgmClips.map((_, i) => i).filter(i => !bgmPlayedIndices.has(i));
+      if(!unplayed.length){ updateBgmPlayPauseButton(); return; }
+      playBgm(unplayed[Math.floor(Math.random() * unplayed.length)]);
+    }else{
+      if(lastBgmIndex >= bgmClips.length - 1){ updateBgmPlayPauseButton(); return; } // リスト末尾で停止
+      playBgm(lastBgmIndex + 1);
+    }
+    return;
+  }
+  // 全曲リピート: 次曲へ送り続け、末尾では先頭に戻る(順再生はplayNextBgmSequentialが循環)
   if(bgmRandom) playRandomBgm();
   else playNextBgmSequential();
 });
@@ -3069,14 +3114,21 @@ document.getElementById('btnBgmRandom').addEventListener('click', () => {
   log(`BGMランダム再生: ${bgmRandom ? 'ON' : 'OFF'}`, 'ok');
 });
 
-document.getElementById('btnBgmRepeat').addEventListener('click', () => {
-  bgmRepeat = !bgmRepeat;
+function applyBgmRepeatUI(){
   const btn = document.getElementById('btnBgmRepeat');
-  btn.classList.toggle('on', bgmRepeat);
-  btn.textContent = `🔁 リピート:${bgmRepeat ? 'ON' : 'OFF'}`;
-  bgmPlayer.loop = bgmRepeat;
-  log(`BGMリピート再生: ${bgmRepeat ? 'ON' : 'OFF'}`, 'ok');
+  btn.classList.toggle('on', bgmRepeatMode !== 'none');
+  btn.textContent = BGM_REPEAT_LABELS[bgmRepeatMode];
+}
+document.getElementById('btnBgmRepeat').addEventListener('click', () => {
+  const next = (BGM_REPEAT_MODES.indexOf(bgmRepeatMode) + 1) % BGM_REPEAT_MODES.length;
+  bgmRepeatMode = BGM_REPEAT_MODES[next]; // なし→一曲→全曲→なし…
+  bgmPlayer.loop = (bgmRepeatMode === 'one');
+  resetBgmPlayedCycle();
+  if(lastBgmIndex >= 0) bgmPlayedIndices.add(lastBgmIndex); // 切替時点で再生中の曲は一巡判定で再生済み扱い
+  applyBgmRepeatUI();
+  log(`BGMリピート: ${BGM_REPEAT_LABELS[bgmRepeatMode]}`, 'ok');
 });
+applyBgmRepeatUI();
 
 document.getElementById('btnAddBgm').addEventListener('click', () => {
   document.getElementById('bgmFile').click();
@@ -3090,6 +3142,7 @@ document.getElementById('bgmFile').addEventListener('change', (e) => {
     bgmClips.push({ name: file.name, url, author:'', sourceUrl:'' });
     log(`BGMリストに追加: ${file.name}`, 'ok');
   }
+  resetBgmPlayedCycle();
   updateBgmListUI();
   if(bgmPlayer.paused && bgmClips.length){
     if(bgmRandom) playRandomBgm(); else playBgm(0);
@@ -3099,6 +3152,7 @@ document.getElementById('bgmFile').addEventListener('change', (e) => {
 function removeBgm(idx){
   const removed = bgmClips.splice(idx, 1)[0];
   if(!removed) return;
+  resetBgmPlayedCycle(); // indexがずれるため一巡判定をリセット
   log(`BGMを削除しました: ${removed.name}`);
   if(idx === lastBgmIndex){
     bgmPlayer.pause();
@@ -3124,6 +3178,7 @@ function clearAllBgm(){
   bgmClips.forEach(entry => { if(entry.url && entry.url.startsWith('blob:')){ try{ URL.revokeObjectURL(entry.url); }catch(e){} } });
   bgmClips = [];
   lastBgmIndex = -1;
+  resetBgmPlayedCycle();
   log('BGMリストを全削除しました', 'ok');
   updateBgmPlayPauseButton();
   updateBgmListUI();
@@ -3153,6 +3208,7 @@ async function loadDefaultBgmFileNames(){
 // エントリ({file,author,sourceUrl})のリストからbgmClipsを登録する(即時・軽量、実データはaudioが再生時に取得)
 function loadBgmList(entries){
   bgmClips = entries.map(e => ({ name: e.file, url: assetPath('bgm', e.file), author: e.author, sourceUrl: e.sourceUrl }));
+  resetBgmPlayedCycle();
   log(`BGMリストを登録しました(${bgmClips.length}件、自動再生はしません)`, bgmClips.length ? 'ok' : 'warn');
   updateBgmListUI();
 }
@@ -5934,6 +5990,9 @@ const params = {
   offAxis: false, screenZ: 0.4, eyeDistCm: 40, cmRange: 60,
   texBudgetMB: 200, modelRotY: 0, lipSyncMaxMouth: 1.0, vowelLipSync: 0,
   perfMode: 0,
+  beautyMode: 0, beautyExposure: 1.0,
+  springStiffness: 1.0, springGravity: 1.0, springDrag: 1.0,
+  beautyBodyColliders: 1,
   videoFlowDeadzone: 0.5 // 映像トラッキング:これ未満の映像シフト(px相当)は手ブレ等のノイズとみなす
 };
 
@@ -5973,7 +6032,10 @@ const SLIDER_BINDINGS = [
   { id:'moveStrengthLR', key:'moveStrengthLR' },
   { id:'screenZ', key:'screenZ' }, { id:'eyeDistCm', key:'eyeDistCm' },
   { id:'cmRange', key:'cmRange' }, { id:'texBudget', key:'texBudgetMB' },
-  { id:'lipSyncMaxMouth', key:'lipSyncMaxMouth' }
+  { id:'lipSyncMaxMouth', key:'lipSyncMaxMouth' },
+  { id:'beautyExposure', key:'beautyExposure' },
+  { id:'springStiffness', key:'springStiffness' }, { id:'springGravity', key:'springGravity' },
+  { id:'springDrag', key:'springDrag' }
 ];
 
 function applyParamsToUI(){
@@ -5999,6 +6061,9 @@ function applyParamsToUI(){
   if(typeof applyVowelLipSyncToggleUI === 'function') applyVowelLipSyncToggleUI();
   if(typeof applyPerfModeToggleUI === 'function') applyPerfModeToggleUI();
   if(typeof applyPerfMode === 'function') applyPerfMode();
+  if(typeof applyBeautyModeToggleUI === 'function') applyBeautyModeToggleUI();
+  if(typeof applyBeautyBodyCollidersToggleUI === 'function') applyBeautyBodyCollidersToggleUI();
+  if(typeof applyBeautyMode === 'function') applyBeautyMode();
 }
 
 /* ---------------- 画面サイズ校正(オンスクリーン) ---------------- */
@@ -7092,6 +7157,136 @@ document.getElementById('antialiasToggle').addEventListener('click', () => {
   log('アンチエイリアス設定を変更しました(次回起動時から反映されます)', 'ok');
 });
 applyAntialiasToggleUI();
+
+/* ---------------- ✨綺麗モード ----------------
+   見た目をまとめて底上げするopt-in機能(既定OFF、OFF時は従来の描画と完全に同一)。
+   ・ACESフィルミック・トーンマッピング + 露出スライダー
+   ・RoomEnvironmentによる環境反射(scene.environment)
+   ・フィルライト/リムライトの点灯、影マップの2048px化
+   ・髪・スカート等のSpringBoneジョイントへ「硬さ/重さ/抵抗」の倍率を適用(原設定はジョイント毎に保持し復元可能に)
+   ・胴・腰・両脚付け根への体コライダー(球)で揺れ物のめり込みを防止(個別OFF可)
+   パフォーマンスモードとは独立(あちらは解像度と影ON/OFF、こちらは画質向上)。 */
+const beautySpringOriginals = new WeakMap(); // joint -> { stiffness, gravityPower, dragForce } の原設定
+function applySpringBoneMultipliers(){
+  if(!currentVRM || !currentVRM.springBoneManager) return;
+  const on = !!params.beautyMode;
+  for(const joint of currentVRM.springBoneManager.joints){
+    if(!joint.settings) continue;
+    if(!beautySpringOriginals.has(joint)){
+      beautySpringOriginals.set(joint, {
+        stiffness: joint.settings.stiffness,
+        gravityPower: joint.settings.gravityPower,
+        dragForce: joint.settings.dragForce
+      });
+    }
+    const orig = beautySpringOriginals.get(joint);
+    joint.settings.stiffness    = orig.stiffness    * (on ? params.springStiffness : 1);
+    joint.settings.gravityPower = orig.gravityPower * (on ? params.springGravity   : 1);
+    joint.settings.dragForce    = orig.dragForce    * (on ? params.springDrag      : 1);
+  }
+}
+
+let beautyBodyGroup = null;   // { name:'beautyBody', colliders:[...] }
+let beautyBodyOwner = null;   // コライダーを登録済みのVRM(切替検出用)
+let beautyBodyNodes = [];     // ボーンへ子として付けたコライダー(解除時に取り外す)
+function detachBeautyBodyColliders(){
+  if(beautyBodyOwner && beautyBodyOwner.springBoneManager && beautyBodyGroup){
+    for(const joint of beautyBodyOwner.springBoneManager.joints){
+      const idx = joint.colliderGroups.indexOf(beautyBodyGroup);
+      if(idx !== -1) joint.colliderGroups.splice(idx, 1);
+    }
+  }
+  for(const node of beautyBodyNodes){ if(node.parent) node.parent.remove(node); }
+  beautyBodyNodes = [];
+  beautyBodyGroup = null;
+  beautyBodyOwner = null;
+}
+function applyBeautyBodyCollidersToCurrentVRM(){
+  if(beautyBodyOwner && beautyBodyOwner !== currentVRM) detachBeautyBodyColliders();
+  const want = !!params.beautyMode && !!params.beautyBodyColliders;
+  if(!want || !currentVRM || !currentVRM.springBoneManager || !currentVRM.humanoid){
+    if(!want) detachBeautyBodyColliders();
+    return;
+  }
+  if(beautyBodyGroup && beautyBodyOwner === currentVRM) return; // 登録済み
+  detachBeautyBodyColliders();
+  const h = currentVRM.humanoid;
+  const defs = [
+    { bone:'hips',         radius:0.13 }, // 腰
+    { bone:'spine',        radius:0.14 }, // 胴(下)
+    { bone:'chest',        radius:0.15 }, // 胴(中)
+    { bone:'upperChest',   radius:0.15 }, // 胴(上)
+    { bone:'leftUpperLeg', radius:0.09 }, // 左脚付け根
+    { bone:'rightUpperLeg',radius:0.09 }  // 右脚付け根
+  ];
+  const colliders = [];
+  for(const def of defs){
+    const boneNode = h.getRawBoneNode(def.bone);
+    if(!boneNode) continue;
+    const collider = new VRMSpringBoneCollider(new VRMSpringBoneColliderShapeSphere({ radius: def.radius }));
+    boneNode.add(collider);
+    colliders.push(collider);
+    beautyBodyNodes.push(collider);
+  }
+  if(!colliders.length) return;
+  beautyBodyGroup = { name:'beautyBody', colliders };
+  beautyBodyOwner = currentVRM;
+  for(const joint of currentVRM.springBoneManager.joints){
+    if(!joint.colliderGroups.includes(beautyBodyGroup)) joint.colliderGroups.push(beautyBodyGroup);
+  }
+}
+function applyBeautyToCurrentVRM(){
+  applySpringBoneMultipliers();
+  applyBeautyBodyCollidersToCurrentVRM();
+}
+function applyBeautyMode(){
+  const on = !!params.beautyMode;
+  if(on){
+    renderer.toneMapping = THREE.ACESFilmicToneMapping;
+    renderer.toneMappingExposure = params.beautyExposure;
+    if(!beautyEnvTexture){
+      const pmrem = new THREE.PMREMGenerator(renderer);
+      beautyEnvTexture = pmrem.fromScene(new RoomEnvironment(), 0.04).texture;
+      pmrem.dispose();
+    }
+    scene.environment = beautyEnvTexture;
+    fillLight.intensity = 0.35;
+    rimLight.intensity = 1.2;
+    if(dirLight.shadow.mapSize.x !== 2048){
+      dirLight.shadow.mapSize.set(2048, 2048);
+      if(dirLight.shadow.map){ dirLight.shadow.map.dispose(); dirLight.shadow.map = null; }
+    }
+  }else{
+    renderer.toneMapping = THREE.NoToneMapping;
+    renderer.toneMappingExposure = 1.0;
+    scene.environment = null;
+    fillLight.intensity = 0;
+    rimLight.intensity = 0;
+    if(dirLight.shadow.mapSize.x !== 1024){
+      dirLight.shadow.mapSize.set(1024, 1024);
+      if(dirLight.shadow.map){ dirLight.shadow.map.dispose(); dirLight.shadow.map = null; }
+    }
+  }
+  applyBeautyToCurrentVRM();
+}
+const applyBeautyModeToggleUI = bindToggle('beautyModeToggle','beautyMode');
+document.getElementById('beautyModeToggle').addEventListener('click', () => {
+  applyBeautyMode();
+  log(`✨綺麗モード: ${params.beautyMode ? 'ON' : 'OFF'}`, 'ok');
+});
+bindSlider('beautyExposure','beautyExposure', v=>v.toFixed(2));
+document.getElementById('beautyExposure').addEventListener('input', () => {
+  if(params.beautyMode) renderer.toneMappingExposure = params.beautyExposure;
+});
+bindSlider('springStiffness','springStiffness', v=>v.toFixed(2));
+bindSlider('springGravity','springGravity', v=>v.toFixed(2));
+bindSlider('springDrag','springDrag', v=>v.toFixed(2));
+for(const springSliderId of ['springStiffness','springGravity','springDrag']){
+  document.getElementById(springSliderId).addEventListener('input', applySpringBoneMultipliers);
+}
+const applyBeautyBodyCollidersToggleUI = bindToggle('beautyBodyCollidersToggle','beautyBodyColliders');
+document.getElementById('beautyBodyCollidersToggle').addEventListener('click', applyBeautyBodyCollidersToCurrentVRM);
+applyBeautyMode(); // 初期状態(既定OFF=従来表示)を明示的に適用
 
 // 保存済みの調整値があれば復元してUIに反映
 if(loadParamsFromStorage()){

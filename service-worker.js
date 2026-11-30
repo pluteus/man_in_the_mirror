@@ -2,7 +2,7 @@
 // アプリ本体(index.html)・manifest・アイコンのみをキャッシュし、オフラインでも起動できるようにする。
 // Three.js/MediaPipe等の外部CDNやVRM/モーション/BGMファイルはキャッシュ対象外(素通し)。
 
-const CACHE_VERSION = 'v1';
+const CACHE_VERSION = 'v2';
 const CACHE_NAME = `vrmchanto-shell-${CACHE_VERSION}`;
 
 const SHELL_FILES = [
