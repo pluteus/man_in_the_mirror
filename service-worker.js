@@ -129,7 +129,17 @@ async function cacheFirst(cacheName, req) {
   const range = req.headers.get('range');
   const hit = await cache.match(req, { ignoreSearch: false });
   if (hit) {
-    return range ? partialResponse(hit, range) : hit;
+    if (range) return partialResponse(hit, range);
+    // CDN側でリダイレクトされた応答(@mediapipe/tasks-vision入口等)は
+    // redirectedフラグを落として返し、module読込で弾かれないようにする
+    if (hit.redirected) {
+      return new Response(hit.body, {
+        status: hit.status,
+        statusText: hit.statusText,
+        headers: hit.headers,
+      });
+    }
+    return hit;
   }
   if (range && !/^bytes=0-/.test(range)) {
     return fetch(req);
