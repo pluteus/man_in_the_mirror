@@ -515,6 +515,16 @@
         髪やスカート等の揺れ物(SpringBone)の硬さ・重さ・抵抗を倍率で調整できます。体コライダーは胴・腰・両脚付け根に
         当たり判定を付け、揺れ物が体にめり込むのを防ぎます(綺麗モードON時のみ有効)。
       </div>
+      <div style="color:var(--accent); font-size:10.5px; padding:8px 2px 4px;">📴 オフライン保存</div>
+      <div class="slider-row"><label>キャッシュ使用量</label><span id="offlineCacheUsage" style="flex:1; width:auto; text-align:left;">確認中…</span><button id="btnOfflineRefreshUsage" style="flex:none;">↻ 更新</button></div>
+      <div class="sub-toggle-row" style="margin-top:4px;"><button id="btnOfflineSaveCurrent" style="max-width:none;">⬇ 現在のキャラ・モーション・BGM・背景をオフライン用に保存</button></div>
+      <div class="sub-toggle-row"><button id="btnOfflineClearAssets" style="max-width:none;">🗑 アセットキャッシュを削除</button></div>
+      <div style="font-size:9.5px; color:var(--text-dim); padding:4px 2px 0;">
+        ※表示エンジン(three.js等)と顔トラッキングは自動で端末に保存され、オフラインでも起動できます。
+        キャラ・モーション・BGM・背景は、一度オンラインで表示・再生したもの、または上のボタンで保存したものだけが
+        オフラインで使えます(全件の自動保存は容量が大きいため行いません)。
+        Gemini Live会話とYouTube連携はオンライン必須で、オフライン時は利用できません。
+      </div>
     </div>
 
     <div id="settingsTabInCam" class="settings-tab-panel">
@@ -4562,6 +4572,11 @@ async function getPreferredMicStream(){
 }
 
 async function connectRealtime(){
+  if(!navigator.onLine){
+    log('オフラインのためGemini Live会話は利用できません', 'warn');
+    setRealtimeStatus('オフラインのため利用できません');
+    return;
+  }
   // クリック(ユーザー操作)直後の同期区間でaudio要素を一度再生しておくことで、
   // iOS Safari等の自動再生制限を突破しておく(この後awaitを挟んでからsrcObjectを設定して鳴らす)。
   const audioOutElForUnlock = document.getElementById('realtimeAudioOut');
@@ -4953,6 +4968,11 @@ function extractYoutubeVideoId(input){
 }
 
 async function startYoutubeChatPolling(){
+  if(!navigator.onLine){
+    log('オフラインのためYouTube連携は利用できません', 'warn');
+    setYtChatStatus('オフラインのため利用できません');
+    return;
+  }
   const apiKey = ytApiKeyEl.value.trim();
   const rawVideoId = document.getElementById('ytVideoId').value.trim();
   if(!apiKey || !rawVideoId){
@@ -7287,6 +7307,142 @@ for(const springSliderId of ['springStiffness','springGravity','springDrag']){
 const applyBeautyBodyCollidersToggleUI = bindToggle('beautyBodyCollidersToggle','beautyBodyColliders');
 document.getElementById('beautyBodyCollidersToggle').addEventListener('click', applyBeautyBodyCollidersToCurrentVRM);
 applyBeautyMode(); // 初期状態(既定OFF=従来表示)を明示的に適用
+
+/* ---------------- オフライン保存管理(画質タブ) ----------------
+   Service Worker側のキャッシュ名と一致させること。
+   アセットは一度表示・再生すればSWが自動でキャッシュするが、
+   現在選択中の組み合わせを明示的にまとめて保存する手段と、
+   使用量表示・削除をここで提供する。 */
+const OFFLINE_ASSET_CACHE = 'vrmchanto-assets-v1';
+const OFFLINE_LIB_CACHE = 'vrmchanto-lib-v1';
+function formatOfflineBytes(n){
+  if(!isFinite(n) || n < 0) return '-';
+  if(n < 1024) return `${n} B`;
+  const units = ['KB','MB','GB'];
+  let v = n / 1024, i = 0;
+  while(v >= 1024 && i < units.length - 1){ v /= 1024; i++; }
+  return `${v.toFixed(v >= 100 ? 0 : 1)} ${units[i]}`;
+}
+async function refreshOfflineCacheUsage(){
+  const el = document.getElementById('offlineCacheUsage');
+  if(!el) return;
+  try{
+    const parts = [];
+    if('caches' in window){
+      for(const [name, label] of [[OFFLINE_ASSET_CACHE, 'アセット'], [OFFLINE_LIB_CACHE, 'ライブラリ']]){
+        if(await caches.has(name)){
+          const cache = await caches.open(name);
+          const keys = await cache.keys();
+          let bytes = 0;
+          for(const key of keys){
+            const res = await cache.match(key);
+            if(res) bytes += (await res.clone().blob()).size;
+          }
+          parts.push(`${label} ${keys.length}件・${formatOfflineBytes(bytes)}`);
+        }else{
+          parts.push(`${label} 0件`);
+        }
+      }
+    }
+    let est = '';
+    if(navigator.storage && navigator.storage.estimate){
+      const e = await navigator.storage.estimate();
+      if(e && typeof e.usage === 'number'){
+        est = `（全体 ${formatOfflineBytes(e.usage)}${e.quota ? ' / ' + formatOfflineBytes(e.quota) : ''}）`;
+      }
+    }
+    el.textContent = (parts.join('、') || '取得できません') + est;
+  }catch(err){
+    el.textContent = '取得できません';
+  }
+}
+async function saveCurrentAssetsForOffline(){
+  if(!('caches' in window)){ log('このブラウザはキャッシュ保存に対応していません', 'warn'); return; }
+  if(!navigator.onLine){ log('オフラインのため保存できません。オンラインで実行してください', 'warn'); return; }
+  const targets = [];
+  const addTarget = (label, entry) => {
+    if(entry && entry.url && !String(entry.url).startsWith('blob:')){
+      targets.push({ label, name: entry.name, url: new URL(entry.url, location.href).href });
+    }
+  };
+  addTarget('キャラ', characterClips[activeCharacterIndex]);
+  addTarget('モーション', motionClips[lastMotionIndex]);
+  addTarget('BGM', bgmClips[lastBgmIndex]);
+  addTarget('背景', backgroundClips[activeBackgroundIndex]);
+  for(const f of ['vrm.txt', 'vrma.txt', 'bgm.txt', 'glb.txt']){
+    targets.push({ label: '一覧', name: f, url: new URL('./' + f, location.href).href });
+  }
+  const btn = document.getElementById('btnOfflineSaveCurrent');
+  const origText = btn.textContent;
+  btn.disabled = true;
+  try{
+    const cache = await caches.open(OFFLINE_ASSET_CACHE);
+    let ok = 0;
+    const failed = [];
+    for(const t of targets){
+      btn.textContent = `⬇ 保存中… ${ok + failed.length + 1}/${targets.length}（${t.label}）`;
+      try{
+        const res = await fetch(t.url);
+        if(!res.ok) throw new Error(`HTTP ${res.status}`);
+        await cache.put(t.url, res);
+        ok++;
+      }catch(err){
+        failed.push(`${t.label}:${t.name}`);
+      }
+    }
+    log(`オフライン保存: ${ok}/${targets.length}件を保存しました${failed.length ? '（失敗: ' + failed.join(', ') + '）' : ''}`, failed.length ? 'warn' : 'ok');
+  }finally{
+    btn.disabled = false;
+    btn.textContent = origText;
+    refreshOfflineCacheUsage();
+  }
+}
+async function clearOfflineAssetCache(){
+  if(!confirm('保存済みのアセットキャッシュ（モデル・モーション・BGM・背景・一覧）を削除しますか？\n表示エンジン（ライブラリ）は残ります。')) return;
+  const deleted = ('caches' in window) ? await caches.delete(OFFLINE_ASSET_CACHE) : false;
+  log(deleted ? 'アセットキャッシュを削除しました' : 'アセットキャッシュはありませんでした', 'ok');
+  refreshOfflineCacheUsage();
+}
+document.getElementById('btnOfflineSaveCurrent').addEventListener('click', saveCurrentAssetsForOffline);
+document.getElementById('btnOfflineClearAssets').addEventListener('click', clearOfflineAssetCache);
+document.getElementById('btnOfflineRefreshUsage').addEventListener('click', refreshOfflineCacheUsage);
+document.getElementById('btnSliders').addEventListener('click', refreshOfflineCacheUsage);
+
+/* ---------------- オンライン/オフライン切り分け ----------------
+   Gemini Live会話・YouTube連携はオンライン必須。オフライン時は
+   接続ボタンを無効化し、接続中なら切断して固まらないようにする。
+   表示・モーション・BGM・カメラ/ジャイロ追従はローカルで継続する。 */
+function updateOnlineStatusUI(){
+  const online = navigator.onLine;
+  const connBtn = document.getElementById('btnRealtimeConnect');
+  if(connBtn && !geminiWs){
+    connBtn.disabled = !online;
+    connBtn.title = online ? '' : 'オフラインのため利用できません';
+  }
+  const ytBtn = document.getElementById('btnYtChatConnect');
+  if(ytBtn && !ytLiveChatId){
+    ytBtn.disabled = !online;
+    ytBtn.title = online ? '' : 'オフラインのため利用できません';
+  }
+}
+window.addEventListener('online', () => {
+  log('オンラインに戻りました', 'ok');
+  updateOnlineStatusUI();
+});
+window.addEventListener('offline', () => {
+  if(geminiWs){ disconnectRealtime(); }
+  if(ytLiveChatId){
+    stopYoutubeChatPolling();
+    const ytBtn = document.getElementById('btnYtChatConnect');
+    if(ytBtn) ytBtn.textContent = '📺 チャット取得開始';
+  }
+  updateOnlineStatusUI();
+  log('オフラインです。表示・モーション・BGMは保存済み分のみ利用できます。Gemini Live会話とYouTube連携は利用できません', 'warn');
+});
+updateOnlineStatusUI();
+if(!navigator.onLine){
+  log('オフラインで起動しました。表示・モーション・BGMは保存済み分のみ利用できます', 'warn');
+}
 
 // 保存済みの調整値があれば復元してUIに反映
 if(loadParamsFromStorage()){
